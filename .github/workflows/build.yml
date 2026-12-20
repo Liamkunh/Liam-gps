@@ -1,0 +1,563 @@
+name: Build Liam GPS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Generer le projet
+        run: |
+          mkdir -p app/src/main/java/com/exemple/rdvgps app/src/main/res/layout
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "liam-gps"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.exemple.rdvgps"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.exemple.rdvgps"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("org.osmdroid:osmdroid-android:6.1.18")
+              implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.SEND_SMS" />
+              <uses-permission android:name="android.permission.RECEIVE_SMS" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-feature android:name="android.hardware.telephony" android:required="false" />
+              <application
+                  android:label="Liam GPS"
+                  android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="8dp">
+              <EditText
+                  android:id="@+id/code"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:hint="Code de RDV commun (ex. tana-8472-zx)"
+                  android:inputType="text" />
+              <EditText
+                  android:id="@+id/phone"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:hint="Numéro de votre ami (pour le secours SMS)"
+                  android:inputType="phone" />
+              <CheckBox
+                  android:id="@+id/smsBackup"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:checked="true"
+                  android:text="Secours SMS si pas d'internet" />
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="horizontal">
+                  <Button android:id="@+id/start" android:layout_width="0dp"
+                      android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="Partager" />
+                  <Button android:id="@+id/stop" android:layout_width="0dp"
+                      android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="Arrêter" />
+                  <Button android:id="@+id/center" android:layout_width="0dp"
+                      android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="Centrer" />
+              </LinearLayout>
+              <TextView
+                  android:id="@+id/status"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:padding="6dp"
+                  android:text="Démarrage…"
+                  android:textSize="15sp" />
+              <org.osmdroid.views.MapView
+                  android:id="@+id/map"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1" />
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="vertical"
+                  android:background="#1E88E5"
+                  android:padding="8dp">
+                  <TextView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="📱 Vous voulez votre propre application ou site web, avec votre nom et vos critères ? Contactez-moi !\nWhatsApp : 032 83 254 67 · Facebook : Rnrsn Milliam"
+                      android:textColor="#FFFFFF"
+                      android:textSize="13sp" />
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:orientation="horizontal">
+                      <Button android:id="@+id/adWhatsapp" android:layout_width="0dp"
+                          android:layout_weight="1" android:layout_height="wrap_content"
+                          android:text="WhatsApp" />
+                      <Button android:id="@+id/adMessenger" android:layout_width="0dp"
+                          android:layout_weight="1" android:layout_height="wrap_content"
+                          android:text="Messenger" />
+                  </LinearLayout>
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+
+          cat > app/src/main/java/com/exemple/rdvgps/MainActivity.kt <<'EOF'
+          package com.exemple.rdvgps
+
+          import android.Manifest
+          import android.annotation.SuppressLint
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.location.Location
+          import android.location.LocationListener
+          import android.location.LocationManager
+          import android.net.ConnectivityManager
+          import android.net.NetworkCapabilities
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.Telephony
+          import android.telephony.SmsManager
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.CheckBox
+          import android.widget.EditText
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
+          import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
+          import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
+          import org.eclipse.paho.client.mqttv3.MqttClient
+          import org.eclipse.paho.client.mqttv3.MqttConnectOptions
+          import org.eclipse.paho.client.mqttv3.MqttMessage
+          import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
+          import org.osmdroid.config.Configuration
+          import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+          import org.osmdroid.util.GeoPoint
+          import org.osmdroid.views.MapView
+          import org.osmdroid.views.overlay.Marker
+          import org.osmdroid.views.overlay.Polyline
+          import java.io.File
+          import java.util.Locale
+          import java.util.UUID
+          import java.util.concurrent.Executors
+          import java.util.concurrent.atomic.AtomicBoolean
+
+          class MainActivity : AppCompatActivity(), LocationListener {
+
+              private val broker = "tcp://broker.hivemq.com:1883"
+
+              private lateinit var map: MapView
+              private lateinit var status: TextView
+              private lateinit var phoneField: EditText
+              private lateinit var codeField: EditText
+              private lateinit var smsBox: CheckBox
+              private lateinit var meMarker: Marker
+              private lateinit var friendMarker: Marker
+              private val friendTrack = Polyline()
+              private lateinit var lm: LocationManager
+              private lateinit var myId: String
+
+              private val io = Executors.newSingleThreadExecutor()
+              @Volatile private var mqtt: MqttClient? = null
+              private val connecting = AtomicBoolean(false)
+              private var roomCode: String? = null
+
+              private var myLoc: Location? = null
+              private var friendLoc: Location? = null
+              private var friendTime = 0L
+              private var friendSource = ""
+              private var partner = ""
+              private var sharing = false
+              private var lastSmsTime = 0L
+
+              private val handler = Handler(Looper.getMainLooper())
+              private val tickMs = 5_000L
+              private val smsIntervalMs = 60_000L
+
+              private val sendTask = object : Runnable {
+                  override fun run() {
+                      if (!sharing) return
+                      myLoc?.let { loc ->
+                          val sentNet = isOnline() && sendMqtt(loc)
+                          if (!sentNet) {
+                              if (isOnline()) ensureMqtt()
+                              val now = System.currentTimeMillis()
+                              if (smsBox.isChecked && partner.isNotEmpty() && now - lastSmsTime >= smsIntervalMs) {
+                                  sendSms(loc)
+                                  lastSmsTime = now
+                              }
+                          }
+                      }
+                      refreshStatus()
+                      handler.postDelayed(this, tickMs)
+                  }
+              }
+
+              private val smsReceiver = object : BroadcastReceiver() {
+                  override fun onReceive(c: Context, i: Intent) {
+                      for (msg in Telephony.Sms.Intents.getMessagesFromIntent(i)) {
+                          val body = msg.messageBody ?: continue
+                          if (!body.startsWith("RDV:")) continue
+                          val p = body.removePrefix("RDV:").split(",")
+                          val lat = p.getOrNull(0)?.toDoubleOrNull() ?: continue
+                          val lon = p.getOrNull(1)?.toDoubleOrNull() ?: continue
+                          updateFriend(lat, lon, System.currentTimeMillis(), "SMS")
+                      }
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  Configuration.getInstance().apply {
+                      userAgentValue = packageName
+                      osmdroidBasePath = filesDir
+                      osmdroidTileCache = File(filesDir, "tiles")
+                  }
+
+                  setContentView(R.layout.activity_main)
+                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+                  val prefs = getSharedPreferences("rdv", MODE_PRIVATE)
+                  myId = prefs.getString("id", null)
+                      ?: UUID.randomUUID().toString().also { prefs.edit().putString("id", it).apply() }
+
+                  map = findViewById(R.id.map)
+                  status = findViewById(R.id.status)
+                  phoneField = findViewById(R.id.phone)
+                  codeField = findViewById(R.id.code)
+                  smsBox = findViewById(R.id.smsBackup)
+
+                  map.setTileSource(TileSourceFactory.MAPNIK)
+                  map.setMultiTouchControls(true)
+                  map.controller.setZoom(16.0)
+
+                  meMarker = Marker(map).apply { title = "Moi" }
+                  friendMarker = Marker(map).apply { title = "Mon ami" }
+                  friendTrack.outlinePaint.color = 0xFFE53935.toInt()
+                  friendTrack.outlinePaint.strokeWidth = 8f
+                  map.overlays.add(friendTrack)
+
+                  lm = getSystemService(LOCATION_SERVICE) as LocationManager
+
+                  findViewById<Button>(R.id.start).setOnClickListener { startSharing() }
+                  findViewById<Button>(R.id.stop).setOnClickListener { stopSharing() }
+                  findViewById<Button>(R.id.center).setOnClickListener {
+                      myLoc?.let { map.controller.animateTo(GeoPoint(it.latitude, it.longitude)) }
+                  }
+
+                  // Annonce publicitaire
+                  findViewById<Button>(R.id.adWhatsapp).setOnClickListener {
+                      openLink("https://wa.me/261328325467")
+                  }
+                  findViewById<Button>(R.id.adMessenger).setOnClickListener {
+                      openLink("https://m.me/Liamkun509")
+                  }
+
+                  ContextCompat.registerReceiver(
+                      this, smsReceiver,
+                      IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
+                      ContextCompat.RECEIVER_EXPORTED
+                  )
+
+                  askPermissions()
+              }
+
+              private fun startSharing() {
+                  val code = codeField.text.toString().trim()
+                  partner = phoneField.text.toString().trim()
+                  if (code.length < 6) {
+                      toast("Entrez un code de RDV d'au moins 6 caractères"); return
+                  }
+                  if (smsBox.isChecked && partner.isEmpty()) {
+                      toast("Entrez le numéro de votre ami (ou décochez le secours SMS)"); return
+                  }
+                  if (code != roomCode) {
+                      roomCode = code
+                      disconnectMqtt()
+                  }
+                  ensureMqtt()
+                  sharing = true
+                  lastSmsTime = 0L
+                  handler.removeCallbacks(sendTask)
+                  handler.post(sendTask)
+                  toast("Partage démarré")
+              }
+
+              private fun stopSharing() {
+                  sharing = false
+                  handler.removeCallbacks(sendTask)
+                  val c = mqtt
+                  val code = roomCode
+                  if (c != null && code != null) {
+                      io.execute {
+                          runCatching { c.publish("rdvgps/v1/$code/$myId", ByteArray(0), 0, true) }
+                      }
+                  }
+                  refreshStatus()
+                  toast("Partage arrêté")
+              }
+
+              private fun ensureMqtt() {
+                  val code = roomCode ?: return
+                  if (mqtt?.isConnected == true) return
+                  if (!connecting.compareAndSet(false, true)) return
+                  io.execute {
+                      try {
+                          mqtt?.let { old -> runCatching { old.disconnect(); old.close() } }
+                          val c = MqttClient(broker, "rdvgps-$myId", MemoryPersistence())
+                          c.setCallback(object : MqttCallbackExtended {
+                              override fun connectComplete(reconnect: Boolean, serverURI: String?) {
+                                  runCatching { c.subscribe("rdvgps/v1/$code/+", 0) }
+                              }
+                              override fun connectionLost(cause: Throwable?) {}
+                              override fun messageArrived(topic: String, msg: MqttMessage) {
+                                  if (topic.endsWith("/$myId")) return
+                                  val p = String(msg.payload).split(",")
+                                  val lat = p.getOrNull(0)?.toDoubleOrNull() ?: return
+                                  val lon = p.getOrNull(1)?.toDoubleOrNull() ?: return
+                                  val t = p.getOrNull(2)?.toLongOrNull() ?: 0L
+                                  runOnUiThread {
+                                      if (t > friendTime) updateFriend(lat, lon, t, "Internet")
+                                  }
+                              }
+                              override fun deliveryComplete(token: IMqttDeliveryToken?) {}
+                          })
+                          val opts = MqttConnectOptions().apply {
+                              isAutomaticReconnect = true
+                              isCleanSession = true
+                              connectionTimeout = 10
+                              keepAliveInterval = 30
+                          }
+                          c.connect(opts)
+                          mqtt = c
+                      } catch (e: Exception) {
+                      } finally {
+                          connecting.set(false)
+                      }
+                  }
+              }
+
+              private fun sendMqtt(loc: Location): Boolean {
+                  val c = mqtt ?: return false
+                  if (!c.isConnected) return false
+                  val code = roomCode ?: return false
+                  val payload = String.format(
+                      Locale.US, "%.6f,%.6f,%d",
+                      loc.latitude, loc.longitude, System.currentTimeMillis()
+                  )
+                  io.execute {
+                      runCatching { c.publish("rdvgps/v1/$code/$myId", payload.toByteArray(), 0, true) }
+                  }
+                  return true
+              }
+
+              private fun disconnectMqtt() {
+                  val c = mqtt ?: return
+                  mqtt = null
+                  io.execute { runCatching { c.disconnect(); c.close() } }
+              }
+
+              private fun isOnline(): Boolean {
+                  val cm = getSystemService(ConnectivityManager::class.java)
+                  val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+                  return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+              }
+
+              private fun sendSms(loc: Location) {
+                  val text = String.format(Locale.US, "RDV:%.6f,%.6f", loc.latitude, loc.longitude)
+                  try {
+                      val sms = if (Build.VERSION.SDK_INT >= 31)
+                          getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+                      sms.sendTextMessage(partner, null, text, null, null)
+                  } catch (e: Exception) {
+                      toast("Échec SMS : ${e.message}")
+                  }
+              }
+
+              private fun askPermissions() {
+                  val perms = arrayOf(
+                      Manifest.permission.ACCESS_FINE_LOCATION,
+                      Manifest.permission.SEND_SMS,
+                      Manifest.permission.RECEIVE_SMS
+                  )
+                  val missing = perms.filter {
+                      ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                  }
+                  if (missing.isEmpty()) startGps()
+                  else ActivityCompat.requestPermissions(this, missing.toTypedArray(), 1)
+              }
+
+              override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
+                  super.onRequestPermissionsResult(rc, p, r)
+                  startGps()
+              }
+
+              @SuppressLint("MissingPermission")
+              private fun startGps() {
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                      != PackageManager.PERMISSION_GRANTED) {
+                      status.text = "Permission GPS refusée"; return
+                  }
+                  lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 3000L, 3f, this)
+                  refreshStatus()
+              }
+
+              override fun onLocationChanged(loc: Location) {
+                  val first = myLoc == null
+                  myLoc = loc
+                  val p = GeoPoint(loc.latitude, loc.longitude)
+                  meMarker.position = p
+                  if (meMarker !in map.overlays) map.overlays.add(meMarker)
+                  if (first) map.controller.setCenter(p)
+                  refreshStatus()
+                  map.invalidate()
+              }
+
+              private fun updateFriend(lat: Double, lon: Double, time: Long, source: String) {
+                  val p = GeoPoint(lat, lon)
+                  friendLoc = Location(source).apply { latitude = lat; longitude = lon }
+                  friendTime = time
+                  friendSource = source
+                  friendMarker.position = p
+                  if (friendMarker !in map.overlays) map.overlays.add(friendMarker)
+                  friendTrack.addPoint(p)
+                  refreshStatus()
+                  map.invalidate()
+              }
+
+              private fun refreshStatus() {
+                  val mode = when {
+                      !sharing -> "arrêté"
+                      mqtt?.isConnected == true -> "Internet (toutes les 5 s)"
+                      smsBox.isChecked -> "SMS (toutes les 60 s)"
+                      else -> "en attente d'internet…"
+                  }
+                  val me = myLoc
+                  val f = friendLoc
+                  val info = when {
+                      me == null -> "Recherche du signal GPS… (allez dehors)"
+                      f == null -> "En attente de la position de votre ami…"
+                      else -> {
+                          val age = ((System.currentTimeMillis() - friendTime) / 1000).coerceAtLeast(0)
+                          "Distance : ${me.distanceTo(f).toInt()} m · reçu par $friendSource il y a $age s"
+                      }
+                  }
+                  status.text = "Envoi : $mode\n$info"
+              }
+
+              private fun openLink(url: String) {
+                  try {
+                      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                  } catch (e: Exception) {
+                      toast("Impossible d'ouvrir le lien")
+                  }
+              }
+
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+              override fun onResume() { super.onResume(); map.onResume() }
+              override fun onPause() { super.onPause(); map.onPause() }
+              override fun onDestroy() {
+                  super.onDestroy()
+                  handler.removeCallbacks(sendTask)
+                  lm.removeUpdates(this)
+                  unregisterReceiver(smsReceiver)
+                  disconnectMqtt()
+                  io.shutdown()
+              }
+          }
+          EOF
+
+      - name: Compiler l'APK
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liam-gps-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
